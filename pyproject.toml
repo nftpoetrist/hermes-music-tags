@@ -1,0 +1,11 @@
+[project]
+name = "hermes-music-tags"
+version = "0.1.0"
+description = "Hermes Agent plugin: find tracks and albums by their tags and see what a music collection holds"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    # WAV and DSDIFF files are read from mutagen 1.45.0 on, and WAV bitrates are right from 1.46.0 on.
+    # Tested with 1.46.0, 1.47.0 and 1.48.1.
+    "mutagen>=1.46.0,<2",
+]
