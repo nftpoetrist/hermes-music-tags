@@ -51,6 +51,11 @@ def _audio(name: str) -> bool:
     return name.lower().endswith(SUFFIXES) and not name.startswith(".")
 
 
+def _named(wanted: str, names: list[str]) -> list[str]:
+    """The folder of that name; without one, those that differ only in case and accents."""
+    return [wanted] if wanted in names else [name for name in names if fold(name) == fold(wanted)]
+
+
 class Library:
     """The configured files for one call, read as they are found."""
 
@@ -75,8 +80,7 @@ class Library:
                 if self.folder:
                     continue
             elif root.is_dir():
-                start = root / self.folder if self.folder else root
-                candidates = self._walk(root, start) if start.is_dir() else iter([])
+                candidates = self._walk(root)
             else:
                 self.problems.append(f"{root}: no such file or folder")
                 continue
@@ -96,14 +100,21 @@ class Library:
                 found[name] = path
         return found
 
-    def _walk(self, root: Path, start: Path) -> Iterator[tuple[str, Path]]:
+    def _walk(self, root: Path) -> Iterator[tuple[str, Path]]:
+        """The audio files under *root*. A folder asked for only narrows this walk: it is found among the folders
+        the walk goes into, never opened by its path, so it cannot name a hidden or linked one."""
+        way = self.folder.parts if self.folder else ()
         folders = 0
-        for folder, names, files in os.walk(start, onerror=lambda exc: self.problems.append(str(exc))):
+        for folder, names, files in os.walk(root, onerror=lambda exc: self.problems.append(str(exc))):
             folders += 1
             if folders > WALK_BUDGET:
-                self.problems.append(f"{start}: stopped looking after {WALK_BUDGET} folders")
+                self.problems.append(f"{root}: stopped looking after {WALK_BUDGET} folders")
                 return
-            names[:] = sorted(n for n in names if not n.startswith("."))
+            names[:] = sorted(n for n in names if not n.startswith("."))  # os.walk does not go into links
+            depth = len(Path(folder).relative_to(root).parts)
+            if depth < len(way):
+                names[:] = _named(way[depth], names)
+                continue
             for name in sorted(files):
                 path = Path(folder, name)
                 if _audio(name) and not path.is_symlink():

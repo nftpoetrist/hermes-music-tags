@@ -417,6 +417,60 @@ def test_files_folders_names_and_links(plugin, tmp_path):
     assert out["problems"] == [f"{tmp_path / 'missing'}: no such file or folder"]
 
 
+@pytest.fixture
+def partly_hidden(tmp_path):
+    """A library with hidden folders and links, at the top and below; what they hold is titled secret."""
+    root = tmp_path / "Music"
+    _flac(root / "Open/a.flac", TITLE="a", ALBUM="Open")
+    _flac(root / "Open/Sub/b.flac", TITLE="b", ALBUM="Open")
+    for place in ("Music/.hidden", "Music/.hidden/Sub", "Music/Open/.private", "Music/Open/.private/Sub", "outside",
+                  "outside/Sub"):
+        _flac(tmp_path / place / "c.flac", TITLE="secret", ALBUM="secret")
+    (root / "Link").symlink_to(tmp_path / "outside", target_is_directory=True)
+    (root / "Open/Inner").symlink_to(root / ".hidden", target_is_directory=True)
+    (root / "Loop").symlink_to(root, target_is_directory=True)
+    return root
+
+
+@pytest.mark.parametrize("folder", [
+    ".hidden", "/.hidden/", "./.hidden", ".hidden/Sub", "Open/.private", "Open/.private/Sub", "Open/./.private", "Link",
+    "link", "Link/Sub", "Open/Inner", "Open/Inner/Sub", "Loop", "Loop/Open", "Loop/.hidden", "Open/a.flac",
+])
+def test_folder_reaches_nothing_the_whole_library_leaves_out(plugin, partly_hidden, folder):
+    tools = _tools(plugin, partly_hidden)
+    for out in (tools["music_tags_search"](folder=folder), tools["music_tags_search"](folder=folder, group="albums"),
+                tools["music_tags_overview"](folder=folder)):
+        assert out == {"error": f"no audio files in a folder named {folder!r} in the configured paths"}
+
+
+@pytest.mark.parametrize("folder, files", [
+    (None, ["Open/Sub/b.flac", "Open/a.flac"]), ("/", ["Open/Sub/b.flac", "Open/a.flac"]),
+    ("Open", ["Open/Sub/b.flac", "Open/a.flac"]), ("./Open/", ["Open/Sub/b.flac", "Open/a.flac"]),
+    ("Open/Sub", ["Open/Sub/b.flac"]), ("open/SUB", ["Open/Sub/b.flac"]),
+])
+def test_folder_narrows_the_whole_library(plugin, partly_hidden, folder, files):
+    args = {"folder": folder} if folder else {}
+    tools = _tools(plugin, partly_hidden)
+    searched, over = tools["music_tags_search"](**args), tools["music_tags_overview"](**args)
+    assert sorted(_files(searched)) == files and over["tracks"] == over["files"] == len(files)
+    assert "problems" not in searched and "problems" not in over
+    assert "secret" not in json.dumps([searched, over, tools["music_tags_search"](group="albums", **args)])
+
+
+def test_a_configured_folder_may_itself_be_hidden_or_a_link(plugin, partly_hidden):
+    hidden = _tools(plugin, partly_hidden / ".hidden")["music_tags_search"](folder="Sub")
+    linked = _tools(plugin, partly_hidden / "Link")["music_tags_search"](folder="Sub")
+    assert _files(hidden) == _files(linked) == ["Sub/c.flac"]
+
+
+def test_folder_names_match_exactly_first_then_by_case_and_accents(library_module):
+    named = library_module._named
+    decomposed = "Beyonce\u0301"  # as macOS disks may hold it
+    assert named("Beyonc\u00e9", ["ABBA", decomposed]) == named("beyonce", ["ABBA", decomposed]) == [decomposed]
+    assert named("abba", ["ABBA", "abba"]) == ["abba"] and named("Abba", ["ABBA", "abba"]) == ["ABBA", "abba"]
+    assert named("AB", ["ABBA"]) == []
+
+
 def test_reads_nothing_but_audio_files_and_writes_nothing(plugin, music, monkeypatch):
     before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in music.rglob("*") if p.is_file()}
 
@@ -441,6 +495,10 @@ def test_limits(plugin, library_module, music, monkeypatch):
     assert "problems" not in _tools(plugin, music / "Beyonce")["music_tags_overview"]()  # Beyonce and Lemonade
     monkeypatch.setattr(library_module, "WALK_BUDGET", 1)
     assert _tools(plugin, music / "Beyonce")["music_tags_overview"]()["problems"]
+    out = _tools(plugin, music)["music_tags_overview"](folder="Beyonce")
+    assert out["files"] == 0 and out["problems"] == [f"{music}: stopped looking after 1 folders"]
+    monkeypatch.setattr(library_module, "WALK_BUDGET", 3)  # Music, Beyonce, Lemonade: the way there and no more
+    assert "problems" not in _tools(plugin, music)["music_tags_overview"](folder="Beyonce")
     monkeypatch.setattr(library_module, "WALK_BUDGET", 100)
     monkeypatch.setattr(library_module, "MAX_SECONDS", -1)
     out = _tools(plugin, music)["music_tags_overview"]()
