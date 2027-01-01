@@ -43,13 +43,16 @@ plugins:
           - /Volumes/Archive/FLAC
 ```
 
-In a folder and its subfolders, the files read are those ending in `.mp3`, `.flac`, `.ogg`, `.oga`, `.opus`,
-`.spx`, `.m4a`, `.m4b`, `.mp4`, `.aac`, `.wma`, `.asf`, `.wav`, `.aif`, `.aiff`, `.aifc`, `.wv`, `.ape`,
-`.mpc`, `.tta`, `.tak`, `.ofr`, `.ofs`, `.dsf` and `.dff`. Hidden folders, hidden files and symbolic links are
-skipped, and a file reached by two paths is read once. Files are named by their path inside the configured
-folder (`Miles Davis/Kind of Blue/01 So What.flac`); that is also the `folder` the tools take. `folder` only
-narrows the search to a part of those files: a hidden folder or a symbolic link, or anything below one, is not
-found by naming it either.
+A file named in `paths` is read whatever its name, and a folder named there is looked through whatever its name,
+also when they are hidden or symbolic links. In these folders and their subfolders, the files read are those
+ending in `.mp3`, `.flac`, `.ogg`, `.oga`, `.opus`, `.spx`, `.m4a`, `.m4b`, `.mp4`, `.aac`, `.wma`, `.asf`,
+`.wav`, `.aif`, `.aiff`, `.aifc`, `.wv`, `.ape`, `.mpc`, `.tta`, `.tak`, `.ofr`, `.ofs`, `.dsf` and `.dff`; the
+hidden folders, hidden files and symbolic links in them are skipped. A file reached by two paths is read once.
+Anything that is not a regular file, such as a named pipe, is counted as unreadable and not read.
+
+Files are named by their path inside the configured folder (`Miles Davis/Kind of Blue/01 So What.flac`); that is
+also the `folder` the tools take. `folder` only narrows the search to a part of those files: a hidden folder or a
+symbolic link, or anything below one, is not found by naming it either.
 
 ## How tags are read
 

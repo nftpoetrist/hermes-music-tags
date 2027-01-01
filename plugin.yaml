@@ -16,4 +16,5 @@ config_schema:
     type: list
     default: []
     description: >-
-      Music folders, or audio files (subfolders included; hidden folders and symbolic links are skipped).
+      Music folders (subfolders included), or audio files. Hidden files and folders and symbolic links inside a
+      folder are skipped; a file or folder named here is read whatever its name, also through a symbolic link.

@@ -7,6 +7,7 @@ mutagen opens files read-only; nothing here writes.
 from __future__ import annotations
 
 import re
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -147,7 +148,10 @@ def _fields(tags) -> dict[str, list[Any]]:
 def read(path: Path, file: str) -> Track:
     """The tags and stream facts of one file. Raises an error the caller reports when mutagen cannot read it."""
     import mutagen
-    track = Track(file, path, size=path.stat().st_size)
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):  # opening a named pipe would wait for a writer, maybe for ever
+        raise ValueError("not a regular file")
+    track = Track(file, path, size=info.st_size)
     audio = mutagen.File(path)
     if audio is None:
         raise ValueError("not an audio file mutagen knows")

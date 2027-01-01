@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -415,6 +416,40 @@ def test_files_folders_names_and_links(plugin, tmp_path):
     assert sorted((t["file"], t["title"]) for t in out["tracks"]) == [
         ("One Song.FLAC", "single"), ("b/x/song.flac", "B"), ("x/song.flac", "A")]
     assert out["problems"] == [f"{tmp_path / 'missing'}: no such file or folder"]
+
+
+def test_what_the_settings_name_is_read_whatever_its_name(plugin, tmp_path):
+    """Folders are filtered inside; a file or folder the user names is not, also when it is hidden or a link."""
+    any_name, hidden = _flac(tmp_path / "1/any.data", TITLE="x"), _flac(tmp_path / "2/.s.flac", TITLE="x")
+    link, linked, dotted = tmp_path / "l.data", tmp_path / "linked", tmp_path / ".dotted"
+    link.symlink_to(_flac(tmp_path / "3/s.flac", TITLE="x"))
+    linked.symlink_to(_flac(tmp_path / "4/s.flac", TITLE="x").parent, target_is_directory=True)
+    for name in ("s.flac", ".s.flac", "s.data", ".in/s.flac"):
+        _flac(dotted / name, TITLE="x")
+        _flac(tmp_path / "4" / name, TITLE="x")
+    (dotted / "link.flac").symlink_to(tmp_path / "3/s.flac")
+    out = _tools(plugin, any_name, hidden, link, dotted, linked)["music_tags_search"]()
+    assert sorted(_files(out)) == sorted(["any.data", ".s.flac", "l.data", "s.flac", "linked/s.flac"])
+    assert "problems" not in out
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes on this system")
+def test_a_named_pipe_is_reported_and_never_waited_for(plugin, tmp_path):
+    _flac(tmp_path / "a/x.flac", TITLE="x")
+    os.mkfifo(tmp_path / "a/pipe.flac")
+    tools, done = _tools(plugin, tmp_path / "a"), {}
+    calls = {"music_tags_search": {}, "music_tags_overview": {}}
+
+    def call():
+        done.update({name: tools[name](**args) for name, args in calls.items()})
+
+    thread = threading.Thread(target=call, daemon=True)  # opening the pipe would wait for a writer
+    thread.start()
+    thread.join(10)
+    assert done, "a tool waits for the pipe"
+    assert done["music_tags_search"]["unreadable"] == 1 and _files(done["music_tags_search"]) == ["x.flac"]
+    assert done["music_tags_overview"]["unreadable"] == {
+        "files": 1, "first": [{"file": "pipe.flac", "error": "ValueError: not a regular file"}]}
 
 
 @pytest.fixture
