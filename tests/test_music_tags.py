@@ -15,6 +15,9 @@ import time
 from pathlib import Path
 
 import pytest
+from hermes_sdk import ToolError
+from hermes_sdk.testing import FakeServices, TestHost
+from hermes_sdk.tools import ArgumentError
 
 mutagen = pytest.importorskip("mutagen")
 
@@ -44,24 +47,26 @@ def library_module(plugin):
     return sys.modules[f"{ROOT.name}.library"]
 
 
-class _Ctx:
-    """The slice of Hermes's PluginContext this plugin uses."""
+def _host(plugin, **settings):
+    return TestHost(plugin.plugin, services=FakeServices(settings=settings))
 
-    def __init__(self, settings):
-        self.settings, self.tools = settings, {}
 
-    def get_config(self, key, default=None):
-        return self.settings.get(key, default)
-
-    def register_tool(self, **kw):
-        self.tools[kw["name"]] = kw
+def _call(host, name, args):
+    """A tool's answer as the model gets it: an error, or a result that survives JSON."""
+    try:
+        out = host.call_tool(name, args)
+    except ArgumentError as refused:
+        return {"error": str(refused)}
+    return {"error": out.message} if isinstance(out, ToolError) else json.loads(json.dumps(out, allow_nan=False))
 
 
 def _tools(plugin, *paths):
-    ctx = _Ctx({"paths": [str(p) for p in paths]})
-    plugin.register(ctx)
-    return {name: (lambda handler: lambda **args: json.loads(handler(args)))(kw["handler"])
-            for name, kw in ctx.tools.items()}
+    def caller(name):
+        def call(**args):
+            with _host(plugin, paths=[str(p) for p in paths]) as host:
+                return _call(host, name, args)
+        return call
+    return {tool.name: caller(tool.name) for tool in plugin.plugin.tools}
 
 
 def _flac(path: Path, **fields):
@@ -102,25 +107,25 @@ def _v1(title=b"", artist=b"", album=b"", year=b"", genre=255, track=0):
             + bytes([track, genre]))
 
 
-def test_registers_the_declared_tools_only_while_configured(plugin, tags, monkeypatch):
-    ctx = _Ctx({})
-    plugin.register(ctx)
-    declared = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
-    assert list(ctx.tools) == ["music_tags_search", "music_tags_overview"]
-    assert all(f"  - {name}\n" in declared for name in ctx.tools)
-    assert not any(kw["check_fn"]() for kw in ctx.tools.values())
-    ctx.settings["paths"] = "~/Music"
-    assert all(kw["check_fn"]() for kw in ctx.tools.values())
-    monkeypatch.setattr(tags, "available", lambda: False)
-    assert not any(kw["check_fn"]() for kw in ctx.tools.values())
-    error = json.loads(ctx.tools["music_tags_overview"]["handler"]({}))["error"]
-    assert error == "the mutagen package is not installed"
-    monkeypatch.undo()
-    ctx.settings["paths"] = [3]
-    assert not any(kw["check_fn"]() for kw in ctx.tools.values())
-    assert "settings.paths" in json.loads(ctx.tools["music_tags_search"]["handler"]({}))["error"]
-    ctx.settings["paths"] = []
-    assert "no paths" in json.loads(ctx.tools["music_tags_search"]["handler"]({}))["error"]
+def test_declares_its_tools_and_offers_them_only_while_configured(plugin, tags, monkeypatch):
+    names, declared = [tool.name for tool in plugin.plugin.tools], (ROOT / "plugin.yaml").read_text(encoding="utf-8")
+    assert names == ["music_tags_search", "music_tags_overview"]
+    assert all(f"  - {name}\n" in declared for name in names)
+    assert {tool.toolset for tool in plugin.plugin.tools} == {"music_tags"}
+    with _host(plugin) as host:
+        settings = host.services.settings
+        assert not any(map(host.is_tool_available, names))
+        settings.set("paths", "~/Music")
+        assert all(map(host.is_tool_available, names))
+        monkeypatch.setattr(tags, "available", lambda: False)
+        assert not any(map(host.is_tool_available, names))
+        assert _call(host, "music_tags_overview", {})["error"] == "the mutagen package is not installed"
+        monkeypatch.undo()
+        settings.set("paths", [3])
+        assert not any(map(host.is_tool_available, names))
+        assert "settings.paths" in _call(host, "music_tags_search", {})["error"]
+        settings.set("paths", [])
+        assert "no paths" in _call(host, "music_tags_search", {})["error"]
 
 
 # --- Reading tags, format by format ---------------------------------------------------------------------
@@ -388,18 +393,31 @@ def test_errors_name_files_without_their_paths(plugin, tmp_path):
 
 
 @pytest.mark.parametrize("tool, args, message", [
-    ("music_tags_search", {"artist": 3}, "artist must be text"),
+    ("music_tags_search", {"artist": 3}, "artist: Input should be a valid string"),
     ("music_tags_search", {"words": "x" * 201}, "at most 200"),
-    ("music_tags_search", {"group": "artists"}, "group must be one of: tracks, albums"),
-    ("music_tags_search", {"missing": "lyrics"}, "missing must be one of"),
-    ("music_tags_search", {"limit": 0}, "limit must be an integer from 1 to 200"),
-    ("music_tags_search", {"limit": True}, "limit must be an integer"),
-    ("music_tags_search", {"year_from": "1990"}, "year_from must be an integer"),
+    ("music_tags_search", {"group": "artists"}, "group: Input should be 'tracks' or 'albums'"),
+    ("music_tags_search", {"missing": "lyrics"}, "missing: Input should be 'title', "),
+    ("music_tags_search", {"limit": 0}, "limit: Input should be greater than or equal to 1"),
+    ("music_tags_search", {"limit": True}, "limit: Input should be a valid integer"),
+    ("music_tags_search", {"year_from": "1990"}, "year_from: Input should be a valid integer"),
     ("music_tags_search", {"folder": "../elsewhere"}, "folder must be a folder inside a configured path"),
     ("music_tags_overview", {"folder": "No Such Artist"}, "no audio files in a folder named 'No Such Artist'"),
 ])
 def test_bad_arguments(tools, tool, args, message):
     assert message in tools[tool](**args)["error"]
+
+
+def test_errors_come_back_as_answers(tools, library_module, monkeypatch):
+    assert tools["music_tags_overview"](folder="nope")["error"].startswith("no ")
+    monkeypatch.setattr(library_module, "overview", lambda *args: 1 / 0)
+    assert tools["music_tags_overview"]()["error"] == "music_tags_overview failed: division by zero"
+
+
+def test_empty_and_unknown_arguments_count_as_not_given(tools):
+    plain = tools["music_tags_search"](artist="miles")
+    assert plain["tracks"]
+    assert tools["music_tags_search"](artist=" miles ", genre="", missing=None, group=None, limit=20.0, unknown=1) == plain
+    assert tools["music_tags_overview"](folder=" Queen ") == tools["music_tags_overview"](folder="Queen")
 
 
 # --- Files, safety and limits ------------------------------------------------------------------------------

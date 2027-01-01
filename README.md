@@ -28,6 +28,8 @@ They are offered to the model only while at least one path is configured and mut
 hermes plugins install music-tags --enable
 ```
 
+Hermes Agent 1.1.0 or later is needed.
+
 This installs mutagen (`mutagen>=1.46.0,<2`) from PyPI. mutagen is licensed GPL-2.0-or-later; this plugin's
 own code is MIT and does not include mutagen.
 
@@ -82,8 +84,11 @@ collections.
 
 ## Tests
 
+The plugin is written with Hermes's plugin SDK, `hermes_sdk`, which comes with Hermes Agent 1.1.0 and later and is not on
+PyPI. Point `PYTHONPATH` at a Hermes Agent checkout, in a Python that has `pytest` and `pydantic`:
+
 ```bash
-python -m pytest -c tests/pytest.ini tests
+PYTHONPATH=/path/to/hermes-agent python -m pytest -c tests/pytest.ini tests
 ```
 
 The tests use small files that ffmpeg wrote in eleven formats (`tests/data`, 51 KB; the WAV file's ID3 tag

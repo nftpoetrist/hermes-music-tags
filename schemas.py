@@ -1,52 +1,48 @@
-"""Tool schemas the model reads."""
+"""What the model can pass to each tool."""
+
+from typing import Annotated, Literal
+
+from hermes_sdk import ToolParams
+from pydantic import Field, model_validator
 
 from . import library
 
-_FILTERS = {
-    "words": {"type": "string", "description": "Words to find in any tag or the file's path."},
-    "artist": {"type": "string", "description": "Words of the artist or album artist."},
-    "album": {"type": "string", "description": "Words of the album."},
-    "title": {"type": "string", "description": "Words of the track title."},
-    "genre": {"type": "string", "description": "Words of the genre."},
-    "composer": {"type": "string", "description": "Words of the composer."},
-    "year_from": {"type": "integer", "minimum": 0, "maximum": 9999},
-    "year_to": {"type": "integer", "minimum": 0, "maximum": 9999},
-    "format": {"type": "string", "description": "A file type, by extension (flac, mp3, m4a) or format (FLAC, MP3)."},
-    "missing": {"type": "string", "enum": list(library.MISSING),
-                "description": "Only tracks without this tag, to find ones to fix."},
-    "folder": {"type": "string",
-               "description": "Only this folder inside a configured path, as the results name it (Artist/Album)."},
-}
+MAX_ARGUMENT_CHARS = 200
 
-MUSIC_TAGS_SEARCH = {
-    "name": "music_tags_search",
-    "description": (
-        "Find tracks or albums in the user's music files (MP3, FLAC, Ogg, Opus, M4A, WMA, WAV, AIFF, WavPack, "
-        "Monkey's Audio and more) by their tags: words, artist, album, title, genre, composer, years, file type, "
-        "a missing tag, or folder. Tracks come with title, artist, album, track and disc numbers, date, genre, "
-        "length and format; albums with year, tracks, length, genre, folder, and track numbers missing or "
-        "repeated. Ordered by artist, year, album and track. Words match regardless of case and accents. Read-only."
-    ),
-    "parameters": {
-        "type": "object",
-        "properties": {
-            **_FILTERS,
-            "group": {"type": "string", "enum": ["tracks", "albums"], "description": "Default tracks."},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20."},
-            "offset": {"type": "integer", "minimum": 0, "description": "Pass next_offset back to read on."},
-        },
-    },
-}
+Folder = Annotated[str | None, Field(max_length=MAX_ARGUMENT_CHARS, description=(
+    "Only this folder inside a configured path, as the results name it (Artist/Album)."))]
+Year = Annotated[int | None, Field(ge=0, le=9999)]
 
-MUSIC_TAGS_OVERVIEW = {
-    "name": "music_tags_overview",
-    "description": (
-        "An overview of the user's music files, or of one folder: how many tracks, albums and artists, total "
-        "length and size, file formats, the artists with the most tracks, genres, decades, how many tracks lack "
-        "each main tag, and the files that cannot be read. Read-only."
-    ),
-    "parameters": {
-        "type": "object",
-        "properties": {"folder": _FILTERS["folder"]},
-    },
-}
+
+def _words(description: str):
+    return Field(None, max_length=MAX_ARGUMENT_CHARS, description=description)
+
+
+class _Params(ToolParams, extra="ignore", str_strip_whitespace=True):
+    @model_validator(mode="before")
+    @classmethod
+    def _leave_out_empty(cls, values):
+        """Models send null or "" for an argument they do not use."""
+        return {key: value for key, value in values.items()
+                if value is not None and not (isinstance(value, str) and not value.strip())}
+
+
+class Search(_Params):
+    words: str | None = _words("Words to find in any tag or the file's path.")
+    artist: str | None = _words("Words of the artist or album artist.")
+    album: str | None = _words("Words of the album.")
+    title: str | None = _words("Words of the track title.")
+    genre: str | None = _words("Words of the genre.")
+    composer: str | None = _words("Words of the composer.")
+    year_from: Year = None
+    year_to: Year = None
+    format: str | None = _words("A file type, by extension (flac, mp3, m4a) or format (FLAC, MP3).")
+    missing: Literal[*library.MISSING] | None = Field(None, description="Only tracks without this tag, to find ones to fix.")
+    folder: Folder = None
+    group: Literal["tracks", "albums"] = Field("tracks", description="Default tracks.")
+    limit: int = Field(20, ge=1, le=200, description="Default 20.")
+    offset: int = Field(0, ge=0, le=10_000_000, description="Pass next_offset back to read on.")
+
+
+class Overview(_Params):
+    folder: Folder = None
